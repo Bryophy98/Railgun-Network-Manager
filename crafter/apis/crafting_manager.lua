@@ -1,5 +1,5 @@
 -- ============================================================================
--- CRAFTING MANAGER API (State-Controlled Auto-Crafting + AE2 Guard)
+-- CRAFTING MANAGER API (isItemCrafting Completion Check + 60s Cooldown)
 -- Save as: crafter/apis/crafting_manager.lua
 -- ============================================================================
 
@@ -8,12 +8,12 @@ local ae2_guard = require("apis.ae2_guard")
 
 local crafting_manager = {}
 
-local MY_DIMENSION      = "crafter"
-local proxyTargetId     = nil
-local me                = nil
-local chatBox           = nil
-local craftableExports  = {}
-local CRAFT_TIMEOUT_SEC = 300
+local MY_DIMENSION       = "crafter"
+local proxyTargetId      = nil
+local me                 = nil
+local chatBox            = nil
+local craftableExports   = {}
+local CHECK_COOLDOWN_SEC = 60
 
 local function persistData()
     storage.save("craftable_exports.dat", craftableExports)
@@ -39,11 +39,10 @@ function crafting_manager.init(meRef, chatRef, dimName)
 
     for itemKey, data in pairs(raw) do
         craftableExports[itemKey] = {
-            targetStock   = tonumber(data.targetStock) or 0,
-            batchSize     = tonumber(data.batchSize) or 1,
-            status        = data.status or "IDLE",
-            baselineStock = tonumber(data.baselineStock) or 0,
-            startedAt     = tonumber(data.startedAt) or 0
+            targetStock = tonumber(data.targetStock) or 0,
+            batchSize   = tonumber(data.batchSize) or 1,
+            status      = data.status or "IDLE",
+            lastCheckAt = tonumber(data.lastCheckAt) or 0
         }
     end
     persistData()
@@ -56,11 +55,10 @@ end
 function crafting_manager.setCraftableItem(itemKey, targetStock, batchSize)
     local existing = craftableExports[itemKey]
     craftableExports[itemKey] = {
-        targetStock   = tonumber(targetStock) or 0,
-        batchSize     = tonumber(batchSize) or 1,
-        status        = existing and existing.status or "IDLE",
-        baselineStock = existing and existing.baselineStock or 0,
-        startedAt     = existing and existing.startedAt or 0
+        targetStock = tonumber(targetStock) or 0,
+        batchSize   = tonumber(batchSize) or 1,
+        status      = existing and existing.status or "IDLE",
+        lastCheckAt = existing and existing.lastCheckAt or 0
     }
     persistData()
     broadcastChat(string.format("§a[CraftConfig] Rule saved: %s (Target: %d, Batch: %d)", itemKey, tonumber(targetStock) or 0, tonumber(batchSize) or 1))
@@ -88,75 +86,78 @@ function crafting_manager.checkCraftables()
     if not ae2_guard.isOnline(me, chatBox, MY_DIMENSION) then return end
     if next(craftableExports) == nil then return end
 
-    local ok, list = pcall(function() return me.listCraftableItems() end)
-    if not ok or type(list) ~= "table" then return end
-
-    local stockMap   = {}
-    local patternMap = {}
-    for _, item in ipairs(list) do
-        if item and item.name then
-            stockMap[item.name]   = tonumber(item.amount or item.count) or 0
-            patternMap[item.name] = (item.isCraftable ~= false)
-        end
-    end
-
     local now   = os.epoch("local") / 1000
     local dirty = false
 
+    -- 1. Check any CRAFTING rules whose 60-second cooldown has elapsed using isItemCrafting()
     for itemKey, data in pairs(craftableExports) do
-        local amount     = stockMap[itemKey] or 0
-        local hasPattern = patternMap[itemKey]
+        if data.status == "CRAFTING" and (now - (data.lastCheckAt or 0)) >= CHECK_COOLDOWN_SEC then
+            data.lastCheckAt = now
+            dirty = true
 
+            local ok, active, err = pcall(function()
+                return me.isItemCrafting({ name = itemKey })
+            end)
+
+            if ok and active == false and not err then
+                broadcastChat(string.format("§a[Craft Complete] %s finished crafting.", itemKey))
+                data.status = "IDLE"
+            elseif not ok or err then
+                print(string.format("[Craft Check Warning] %s: %s", itemKey, tostring(err or active)))
+            end
+        end
+    end
+
+    -- 2. Only call listCraftableItems() if at least one rule is currently IDLE
+    local hasIdleRule = false
+    for _, data in pairs(craftableExports) do
         if data.status == "IDLE" then
-            if amount < data.targetStock then
-                if not hasPattern then
-                    if (now - (data.startedAt or 0)) >= 60 then
-                        broadcastChat(string.format("§c[Craft Warning] No pattern in AE2 for %s", itemKey))
-                        data.startedAt = now
-                        dirty = true
-                    end
-                else
-                    local craftOk, err = pcall(function()
-                        return me.craftItem({ name = itemKey, count = data.batchSize })
-                    end)
-                    if craftOk then
-                        data.status        = "CRAFTING"
-                        data.baselineStock = amount
-                        data.startedAt     = now
-                        dirty = true
-                        broadcastChat(string.format("§6[Crafting Trigger] %s low (%d/%d). Initiating batch of %d...", itemKey, amount, data.targetStock, data.batchSize))
-                    else
-                        broadcastChat(string.format("§4[Craft Error] %s: %s", itemKey, tostring(err)))
-                    end
+            hasIdleRule = true
+            break
+        end
+    end
+
+    if hasIdleRule then
+        local ok, list = pcall(function() return me.listCraftableItems() end)
+        if ok and type(list) == "table" then
+            local stockMap   = {}
+            local patternMap = {}
+            for _, item in ipairs(list) do
+                if item and item.name then
+                    stockMap[item.name]   = tonumber(item.amount or item.count) or 0
+                    patternMap[item.name] = (item.isCraftable ~= false)
                 end
             end
 
-        elseif data.status == "CRAFTING" then
-            local elapsed       = now - (data.startedAt or 0)
-            local stillCrafting = true
+            for itemKey, data in pairs(craftableExports) do
+                if data.status == "IDLE" then
+                    local amount     = stockMap[itemKey] or 0
+                    local hasPattern = patternMap[itemKey]
 
-            if elapsed >= 10 and type(me.isItemCrafting) == "function" then
-                local cOk, active = pcall(function() return me.isItemCrafting({ name = itemKey }) end)
-                if cOk and active == false then
-                    stillCrafting = false
+                    if amount < data.targetStock then
+                        if not hasPattern then
+                            if (now - (data.lastCheckAt or 0)) >= CHECK_COOLDOWN_SEC then
+                                broadcastChat(string.format("§c[Craft Warning] No pattern in AE2 for %s", itemKey))
+                                data.lastCheckAt = now
+                                dirty = true
+                            end
+                        else
+                            local craftOk, err = pcall(function()
+                                return me.craftItem({ name = itemKey, count = data.batchSize })
+                            end)
+                            if craftOk then
+                                data.status      = "CRAFTING"
+                                data.lastCheckAt = now
+                                dirty = true
+                                broadcastChat(string.format("§6[Crafting Trigger] %s low (%d/%d). Initiating batch of %d...", itemKey, amount, data.targetStock, data.batchSize))
+                            else
+                                data.lastCheckAt = now
+                                dirty = true
+                                broadcastChat(string.format("§4[Craft Error] %s: %s", itemKey, tostring(err)))
+                            end
+                        end
+                    end
                 end
-            end
-
-            if amount > (data.baselineStock or 0) or amount >= data.targetStock then
-                broadcastChat(string.format("§a[Craft Complete] %s restocked (%d/%d).", itemKey, amount, data.targetStock))
-                data.status    = "IDLE"
-                data.startedAt = now
-                dirty = true
-            elseif not stillCrafting then
-                broadcastChat(string.format("§e[Craft Stopped] %s job ended early. Resetting.", itemKey))
-                data.status    = "IDLE"
-                data.startedAt = now
-                dirty = true
-            elseif elapsed >= CRAFT_TIMEOUT_SEC then
-                broadcastChat(string.format("§e[Craft Timeout] 5m elapsed for %s. Resetting to IDLE.", itemKey))
-                data.status    = "IDLE"
-                data.startedAt = now
-                dirty = true
             end
         end
     end
