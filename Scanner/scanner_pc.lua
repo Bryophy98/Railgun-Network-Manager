@@ -1,5 +1,5 @@
 -- ============================================================================
--- INVENTORY SCANNER STATION (Grayscale PrimeUI Dashboard)
+-- INVENTORY SCANNER STATION (Grayscale PrimeUI Dashboard + NBT/Fingerprint)
 -- Save as: Scanner/scanner_pc.lua
 -- ============================================================================
 
@@ -40,6 +40,8 @@ while true do
                 item    = {
                     name        = item.name,
                     displayName = item.displayName or item.name,
+                    nbt         = item.nbt,
+                    fingerprint = item.fingerprint,
                     count       = item.count or 1
                 }
             }, SCAN_PROTOCOL)

@@ -1,5 +1,5 @@
 -- ============================================================================
--- EXPORT SHIPPER API (Supplier Railgun Fulfillment + Per-Request Dedupe)
+-- EXPORT SHIPPER API (Supplier Railgun Fulfillment + Exact NBT/Clean Filter)
 -- Save as: monitor/apis/export_shipper.lua
 -- ============================================================================
 
@@ -26,6 +26,30 @@ local function chat(msg)
     end
 end
 
+local function getExactStock(itemName, targetNbt, targetFingerprint)
+    local ok, items = pcall(function() return me.listItems() end)
+    if not ok or type(items) ~= "table" then return 0 end
+
+    local total    = 0
+    local wantsNbt = (targetNbt ~= nil and targetNbt ~= "") or (targetFingerprint ~= nil and targetFingerprint ~= "")
+
+    for _, entry in ipairs(items) do
+        if entry and entry.name == itemName then
+            if wantsNbt then
+                if (targetFingerprint and entry.fingerprint == targetFingerprint)
+                    or (targetNbt and entry.nbt == targetNbt) then
+                    total = total + (tonumber(entry.amount or entry.count) or 0)
+                end
+            else
+                if not entry.nbt or entry.nbt == "" then
+                    total = total + (tonumber(entry.amount or entry.count) or 0)
+                end
+            end
+        end
+    end
+    return total
+end
+
 function export_shipper.init(dimension, meRef, chatRef, routesRef)
     MY_DIMENSION    = string.lower(dimension)
     me              = meRef
@@ -49,6 +73,8 @@ function export_shipper.fulfill(req)
     if not req then return end
 
     local item          = req.item or (req.data and req.data.item)
+    local itemNbt       = req.nbt or (req.data and req.data.nbt)
+    local itemFp        = req.fingerprint or (req.data and req.data.fingerprint)
     local batchSize     = tonumber(req.batchSize or (req.data and req.data.batchSize))
     local requestingDim = req.requestingDim or (req.data and req.data.requestingDim)
     local sourceProxyId = req.sourceProxyId or (req.data and req.data.sourceProxyId)
@@ -59,18 +85,16 @@ function export_shipper.fulfill(req)
     if not item or not batchSize or not requestingDim then return end
     if not ae2_guard.isOnline(me, chatBox, MY_DIMENSION) then return end
 
-    -- Deduplicate only exact packet retries (by unique reqId), allowing rapid consecutive orders
     local now = os.epoch("local") / 1000
     if dedupeKey and fulfilledOrders[dedupeKey] and (now - fulfilledOrders[dedupeKey]) < 120 then
         print(string.format("[Export Dedupe] Packet %s already shipped. Re-sending ACK.", tostring(dedupeKey)))
         sendReply(sourceProxyId, "STOCK_RESPONSE", {
-            orderId = orderId, item = item, batchSize = batchSize,
-            data    = { orderId = orderId, item = item, batchSize = batchSize }
+            orderId = orderId, item = item, nbt = itemNbt, fingerprint = itemFp, batchSize = batchSize,
+            data    = { orderId = orderId, item = item, nbt = itemNbt, fingerprint = itemFp, batchSize = batchSize }
         })
         return
     end
 
-    -- Prune old dedupe entries older than 5 minutes so fulfilled_orders.dat stays tiny
     for k, ts in pairs(fulfilledOrders) do
         if (now - ts) > 300 then
             fulfilledOrders[k] = nil
@@ -83,12 +107,15 @@ function export_shipper.fulfill(req)
         return
     end
 
-    local ok, stock = pcall(function() return me.getItem({ name = item }) end)
-    local amount    = (ok and stock and stock.amount) or 0
+    local amount = getExactStock(item, itemNbt, itemFp)
 
     if amount >= batchSize then
+        local filter = { name = item, count = batchSize }
+        if itemNbt and itemNbt ~= "" then filter.nbt = itemNbt end
+        if itemFp and itemFp ~= "" then filter.fingerprint = itemFp end
+
         local success, err = pcall(function()
-            return me.exportItemToPeripheral({ name = item, count = batchSize }, targetPeripheral)
+            return me.exportItemToPeripheral(filter, targetPeripheral)
         end)
 
         if success then
@@ -98,8 +125,8 @@ function export_shipper.fulfill(req)
             end
             chat(string.format("§a[Export Success] Dispatched %s to %s", orderId, requestingDim))
             sendReply(sourceProxyId, "STOCK_RESPONSE", {
-                orderId = orderId, item = item, batchSize = batchSize,
-                data    = { orderId = orderId, item = item, batchSize = batchSize }
+                orderId = orderId, item = item, nbt = itemNbt, fingerprint = itemFp, batchSize = batchSize,
+                data    = { orderId = orderId, item = item, nbt = itemNbt, fingerprint = itemFp, batchSize = batchSize }
             })
         else
             chat(string.format("§4[Export Error] Push failed: %s", tostring(err)))
@@ -107,8 +134,8 @@ function export_shipper.fulfill(req)
     else
         chat(string.format("§c[Export Warning] Low stock for %s (%d/%d).", orderId, amount, batchSize))
         sendReply(sourceProxyId, "STOCK_LOW_ACK", {
-            orderId = orderId, item = item, available = amount, required = batchSize,
-            data    = { orderId = orderId, item = item, available = amount, required = batchSize }
+            orderId = orderId, item = item, nbt = itemNbt, fingerprint = itemFp, available = amount, required = batchSize,
+            data    = { orderId = orderId, item = item, nbt = itemNbt, fingerprint = itemFp, available = amount, required = batchSize }
         })
     end
 end

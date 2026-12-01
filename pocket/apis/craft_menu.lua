@@ -14,18 +14,22 @@ local function shortItemName(fullId)
 end
 
 local function addOrEdit(targetDim, targetProxyId, prefillItem)
-    local itemKey = prefillItem or ui.acquireItemKey()
-    if not itemKey then return end
+    local itemSpec = prefillItem or ui.acquireItemKey()
+    if not itemSpec then return end
 
-    local targetStock, batchSize = ui.promptNumbers("CRAFT THRESHOLDS", shortItemName(itemKey))
+    local itemName = type(itemSpec) == "table" and (itemSpec.item or itemSpec.name) or tostring(itemSpec)
+    local label    = type(itemSpec) == "table" and (itemSpec.displayName or itemName) or itemName
+
+    local targetStock, batchSize = ui.promptNumbers("CRAFT THRESHOLDS", shortItemName(label))
     if not targetStock or not batchSize then return end
 
     local payload = {
         action      = "ADD_CRAFT",
-        item        = itemKey,
+        item        = itemName,
         targetStock = targetStock,
         batchSize   = batchSize
     }
+
 
     ui.status("SAVING CRAFT", "Sending to " .. targetDim:upper(), nil, colors.cyan)
     if net.sendAndAwait(targetProxyId, "CONFIG_SYNC", payload, "ACK", 3) then

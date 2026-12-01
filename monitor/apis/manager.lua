@@ -49,9 +49,9 @@ function manager.handleConfigSync(data)
     if not data then return end
     local act = data.action
     if act == "ADD_IMPORT" then
-        import_watcher.setRule(data.item, data.targetStock, data.batchSize, data.sourceProxyId)
+        import_watcher.setRule(data.item, data.targetStock, data.batchSize, data.sourceProxyId, data.nbt, data.fingerprint)
     elseif act == "REMOVE_IMPORT" then
-        import_watcher.removeRule(data.item)
+        import_watcher.removeRule(data.item, data.nbt, data.fingerprint, data.orderId)
     end
 end
 

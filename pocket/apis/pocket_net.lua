@@ -1,5 +1,5 @@
 -- ============================================================================
--- POCKET PC NETWORK API (Clean Silent Returns for PrimeUI)
+-- POCKET PC NETWORK API (Clean Silent Returns for PrimeUI + Item Metadata)
 -- Save as: pocket/apis/pocket_net.lua
 -- ============================================================================
 
@@ -47,7 +47,7 @@ function pocket_net.scanRemoteItem()
             local senderId, msg, proto = p1, p2, p3
             if senderId == scannerId and proto == "scanner_link" and type(msg) == "table" and msg.id == msgId then
                 if msg.success and msg.item and msg.item.name then
-                    return tostring(msg.item.name), nil
+                    return msg.item, nil
                 else
                     return nil, tostring(msg.reason or "Scan failed")
                 end

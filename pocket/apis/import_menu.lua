@@ -1,5 +1,5 @@
 -- ============================================================================
--- POCKET IMPORT CRUD MENU (PrimeUI 26x20 Layout)
+-- POCKET IMPORT CRUD MENU (PrimeUI 26x20 Layout + NBT/Fingerprint Support)
 -- Save as: pocket/apis/import_menu.lua
 -- ============================================================================
 
@@ -23,14 +23,19 @@ local function shortStatus(st)
     return map[st] or tostring(st or "IDLE"):sub(1, 4)
 end
 
-local function addOrEdit(targetDim, targetProxyId, prefillItem, prefillSupplierId)
-    local itemKey = prefillItem or ui.acquireItemKey()
-    if not itemKey then return end
+local function addOrEdit(targetDim, targetProxyId, prefillRule)
+    local itemSpec = prefillRule or ui.acquireItemKey()
+    if not itemSpec then return end
 
-    local targetStock, batchSize = ui.promptNumbers("IMPORT THRESHOLDS", shortItemName(itemKey))
+    local itemName = type(itemSpec) == "table" and (itemSpec.item or itemSpec.name) or tostring(itemSpec)
+    local itemNbt  = type(itemSpec) == "table" and itemSpec.nbt or nil
+    local itemFp   = type(itemSpec) == "table" and itemSpec.fingerprint or nil
+    local label    = type(itemSpec) == "table" and (itemSpec.displayName or itemName) or itemName
+
+    local targetStock, batchSize = ui.promptNumbers("IMPORT THRESHOLDS", shortItemName(label))
     if not targetStock or not batchSize then return end
 
-    local sourceProxyId = prefillSupplierId
+    local sourceProxyId = type(prefillRule) == "table" and prefillRule.sourceProxyId or nil
     if not sourceProxyId then
         local sourceDim = ui.selectDimension("SUPPLIER DIMENSION")
         if not sourceDim then return end
@@ -45,7 +50,9 @@ local function addOrEdit(targetDim, targetProxyId, prefillItem, prefillSupplierI
 
     local payload = {
         action        = "ADD_IMPORT",
-        item          = itemKey,
+        item          = itemName,
+        nbt           = itemNbt,
+        fingerprint   = itemFp,
         targetStock   = targetStock,
         batchSize     = batchSize,
         sourceProxyId = sourceProxyId
@@ -83,7 +90,8 @@ function import_menu.run()
             entries = { "(No import rules)" }
         else
             for _, rule in ipairs(imports) do
-                local name = shortItemName(rule.item):sub(1, 16)
+                local tag  = (rule.nbt and rule.nbt ~= "") and "*" or ""
+                local name = (shortItemName(rule.item) .. tag):sub(1, 16)
                 local st   = shortStatus(rule.status)
                 table.insert(entries, string.format("%-16s [%s]", name, st))
             end
@@ -99,14 +107,16 @@ function import_menu.run()
             term.setCursorPos(2, 15)
             term.clearLine()
             if r then
-                PrimeUI.label(term.current(), 2, 14, shortItemName(r.item):sub(1, 24), colors.yellow, colors.black)
+                local suffix = (r.nbt and r.nbt ~= "") and " [NBT]" or ""
+                PrimeUI.label(term.current(), 2, 14, (shortItemName(r.item) .. suffix):sub(1, 24), colors.yellow, colors.black)
                 PrimeUI.label(term.current(), 2, 15, string.format("Min:%d Batch:%d", r.targetStock or 0, r.batchSize or 0):sub(1, 24), colors.lightGray, colors.black)
             end
         end, colors.white, colors.black)
 
         if imports[1] then
             local r = imports[1]
-            PrimeUI.label(term.current(), 2, 14, shortItemName(r.item):sub(1, 24), colors.yellow, colors.black)
+            local suffix = (r.nbt and r.nbt ~= "") and " [NBT]" or ""
+            PrimeUI.label(term.current(), 2, 14, (shortItemName(r.item) .. suffix):sub(1, 24), colors.yellow, colors.black)
             PrimeUI.label(term.current(), 2, 15, string.format("Min:%d Batch:%d", r.targetStock or 0, r.batchSize or 0):sub(1, 24), colors.lightGray, colors.black)
         end
 
@@ -122,12 +132,17 @@ function import_menu.run()
         if action == "ADD" then
             addOrEdit(targetDim, targetProxyId)
         elseif (action == "EDIT" or action == "ENTER_ITEM") and imports[selectedIdx] then
-            local sel = imports[selectedIdx]
-            addOrEdit(targetDim, targetProxyId, sel.item, sel.sourceProxyId)
+            addOrEdit(targetDim, targetProxyId, imports[selectedIdx])
         elseif action == "DEL" and imports[selectedIdx] then
             local sel = imports[selectedIdx]
             ui.status("DELETING", shortItemName(sel.item), nil, colors.red)
-            net.sendAndAwait(targetProxyId, "CONFIG_SYNC", { action = "REMOVE_IMPORT", item = sel.item }, "ACK", 3)
+            net.sendAndAwait(targetProxyId, "CONFIG_SYNC", {
+                action      = "REMOVE_IMPORT",
+                orderId     = sel.orderId,
+                item        = sel.item,
+                nbt         = sel.nbt,
+                fingerprint = sel.fingerprint
+            }, "ACK", 3)
             sleep(1)
         elseif action == "BACK" then
             return

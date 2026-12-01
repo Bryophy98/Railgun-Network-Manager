@@ -1,12 +1,12 @@
 -- ============================================================================
--- PROXY NET API (Queue Management & Packet Helpers with orderId)
+-- PROXY NET API (Queue Management & Packet Helpers with orderId + NBT)
 -- Save as: gateway/apis/proxy_net.lua
 -- ============================================================================
 
 local proxy_net = {}
 
-local outboundQueue = {}   -- [msgId] = { recipient, packet, attempts, timerId }
-local responseQueue = {}   -- [msgId] = { recipient, packet, attempts, timerId, isLocal }
+local outboundQueue = {}
+local responseQueue = {}
 
 function proxy_net.loadQueues()
     if fs.exists("data/queue.dat") then
@@ -73,6 +73,8 @@ function proxy_net.sendCrossDimPacket(recipientProxyId, flatPayload, originalQue
         targetProxyId = flatPayload.targetProxyId,
         sourceProxyId = flatPayload.sourceProxyId or os.computerID(),
         item          = flatPayload.item,
+        nbt           = flatPayload.nbt,
+        fingerprint   = flatPayload.fingerprint,
         batchSize     = flatPayload.batchSize,
         requestingDim = flatPayload.requestingDim,
         available     = flatPayload.available,
@@ -103,6 +105,8 @@ function proxy_net.sendResponsePacket(recipientId, flatPayload, originalQueryId,
         targetProxyId = flatPayload.targetProxyId,
         sourceProxyId = flatPayload.sourceProxyId or os.computerID(),
         item          = flatPayload.item,
+        nbt           = flatPayload.nbt,
+        fingerprint   = flatPayload.fingerprint,
         batchSize     = flatPayload.batchSize,
         requestingDim = flatPayload.requestingDim,
         available     = flatPayload.available,

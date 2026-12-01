@@ -1,5 +1,5 @@
 -- ============================================================================
--- POCKET PRIMEUI HELPERS (26x20 Screen Layout - Safe Clamped)
+-- POCKET PRIMEUI HELPERS (26x20 Screen Layout - Safe Clamped + Item Spec)
 -- Save as: pocket/apis/pocket_ui.lua
 -- ============================================================================
 
@@ -15,7 +15,6 @@ local function safeText(str, maxLen)
     end
     return clean
 end
-
 
 function pocket_ui.drawFrame(title)
     PrimeUI.clear()
@@ -72,9 +71,10 @@ function pocket_ui.acquireItemKey()
     if action == "SCAN" then
         pocket_ui.status("SCANNER", "Pinging ID 12...", "Hold item in off-hand", colors.yellow)
         local scanned, err = net.scanRemoteItem()
-        if scanned then
-            pocket_ui.status("SCANNED", safeText(scanned, 22), nil, colors.lime)
-            sleep(1)
+        if scanned and scanned.name then
+            local hasTag = (scanned.nbt ~= nil and scanned.nbt ~= "")
+            pocket_ui.status("SCANNED", safeText(scanned.displayName or scanned.name, 22), hasTag and "(NBT / Renamed)" or "(Clean Item)", colors.lime)
+            sleep(1.2)
             return scanned
         else
             pocket_ui.status("SCAN FAILED", safeText(err or "No item", 22), nil, colors.red)
@@ -89,7 +89,7 @@ function pocket_ui.acquireItemKey()
         PrimeUI.button(term.current(), 2, 11, "Cancel", "CANCEL", colors.white, colors.red, colors.gray)
         local _, inpAct, text = PrimeUI.run()
         if inpAct == "SUBMIT" and text and text ~= "" then
-            return text
+            return { name = text, displayName = text, nbt = nil, fingerprint = nil }
         end
     end
     return nil

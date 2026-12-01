@@ -1,5 +1,5 @@
 -- ============================================================================
--- IMPORT WATCHER API (Persistent Pending Retries + High-Consumption Check)
+-- IMPORT WATCHER API (Persistent Pending Retries + Exact NBT/Clean Matching)
 -- Save as: monitor/apis/import_watcher.lua
 -- ============================================================================
 
@@ -18,8 +18,38 @@ local TRANSIT_TIMEOUT_SEC = 60
 local PENDING_RETRY_SEC   = 15
 local PENDING_MAX_SEC     = 120
 
-local function makeOrderId(dim, itemKey)
-    return string.lower(dim) .. ":" .. tostring(itemKey)
+local function makeOrderId(dim, itemKey, nbt, fingerprint)
+    local base = string.lower(dim) .. ":" .. tostring(itemKey)
+    local tag  = fingerprint or nbt
+    if tag and tag ~= "" then
+        return base .. "#" .. tostring(tag):sub(1, 12)
+    end
+    return base
+end
+
+local function getExactStock(itemName, targetNbt, targetFingerprint)
+    local ok, items = pcall(function() return me.listItems() end)
+    if not ok or type(items) ~= "table" then return nil end
+
+    local total    = 0
+    local wantsNbt = (targetNbt ~= nil and targetNbt ~= "") or (targetFingerprint ~= nil and targetFingerprint ~= "")
+
+    for _, entry in ipairs(items) do
+        if entry and entry.name == itemName then
+            if wantsNbt then
+                if (targetFingerprint and entry.fingerprint == targetFingerprint)
+                    or (targetNbt and entry.nbt == targetNbt) then
+                    total = total + (tonumber(entry.amount or entry.count) or 0)
+                end
+            else
+                -- Clean item requested: ignore any stack with custom NBT (e.g. renamed items)
+                if not entry.nbt or entry.nbt == "" then
+                    total = total + (tonumber(entry.amount or entry.count) or 0)
+                end
+            end
+        end
+    end
+    return total
 end
 
 local function chat(msg)
@@ -45,6 +75,8 @@ local function dispatchRequest(orderId, rule, now)
         orderId       = orderId,
         targetProxyId = rule.sourceProxyId,
         item          = rule.item,
+        nbt           = rule.nbt,
+        fingerprint   = rule.fingerprint,
         batchSize     = rule.batchSize,
         requestingDim = MY_DIMENSION
     }, localProtocol)
@@ -66,13 +98,15 @@ function import_watcher.init(dimension, meRef, chatRef)
 
     for key, entry in pairs(raw) do
         local itemName = entry.item or key
-        local orderId  = makeOrderId(MY_DIMENSION, itemName)
+        local orderId  = makeOrderId(MY_DIMENSION, itemName, entry.nbt, entry.fingerprint)
         if key ~= orderId then migrated = true end
 
         importsTable[orderId] = {
             orderId           = orderId,
             dimension         = MY_DIMENSION,
             item              = itemName,
+            nbt               = entry.nbt,
+            fingerprint       = entry.fingerprint,
             targetStock       = tonumber(entry.targetStock) or 0,
             batchSize         = tonumber(entry.batchSize) or 1,
             sourceProxyId     = tonumber(entry.sourceProxyId) or 0,
@@ -83,7 +117,7 @@ function import_watcher.init(dimension, meRef, chatRef)
             targetWhenOrdered = tonumber(entry.targetWhenOrdered) or 0,
             expiry            = tonumber(entry.expiry) or 0,
             updatedAt         = tonumber(entry.updatedAt) or 0,
-            lastPingAt        = 0 -- Force immediate retry on first tick after reboot
+            lastPingAt        = 0
         }
     end
     if migrated then import_watcher.persist() end
@@ -112,14 +146,16 @@ function import_watcher.replayPending()
     if dirty then import_watcher.persist() end
 end
 
-function import_watcher.setRule(itemKey, targetStock, batchSize, sourceProxyId)
-    local orderId  = makeOrderId(MY_DIMENSION, itemKey)
+function import_watcher.setRule(itemKey, targetStock, batchSize, sourceProxyId, nbt, fingerprint)
+    local orderId  = makeOrderId(MY_DIMENSION, itemKey, nbt, fingerprint)
     local existing = importsTable[orderId]
 
     importsTable[orderId] = {
         orderId           = orderId,
         dimension         = MY_DIMENSION,
         item              = itemKey,
+        nbt               = nbt,
+        fingerprint       = fingerprint,
         targetStock       = targetStock,
         batchSize         = batchSize,
         sourceProxyId     = sourceProxyId,
@@ -136,8 +172,8 @@ function import_watcher.setRule(itemKey, targetStock, batchSize, sourceProxyId)
     chat(string.format("§b[Config] Import saved: %s (Source Proxy: %d)", orderId, sourceProxyId))
 end
 
-function import_watcher.removeRule(itemKey)
-    local orderId = makeOrderId(MY_DIMENSION, itemKey)
+function import_watcher.removeRule(itemKey, nbt, fingerprint, explicitOrderId)
+    local orderId = explicitOrderId or makeOrderId(MY_DIMENSION, itemKey, nbt, fingerprint)
     if importsTable[orderId] then
         importsTable[orderId] = nil
         import_watcher.persist()
@@ -153,9 +189,8 @@ function import_watcher.tick()
     local dirty = false
 
     for orderId, rule in pairs(importsTable) do
-        local ok, stock = pcall(function() return me.getItem({ name = rule.item }) end)
-        if not ok then return end
-        local amount = stock and stock.amount or 0
+        local amount = getExactStock(rule.item, rule.nbt, rule.fingerprint)
+        if amount == nil then return end
 
         if rule.status == "IDLE" and amount < rule.targetStock then
             chat(string.format("§c[Import Alert] %s low (%d/%d). Requesting...", orderId, amount, rule.targetStock))
@@ -213,50 +248,46 @@ end
 
 function import_watcher.handleResponse(msg)
     local itemKey = msg.item or (msg.data and msg.data.item)
-    local orderId = msg.orderId or (msg.data and msg.data.orderId) or (itemKey and makeOrderId(MY_DIMENSION, itemKey))
+    local orderId = msg.orderId or (msg.data and msg.data.orderId) or (itemKey and makeOrderId(MY_DIMENSION, itemKey, msg.nbt, msg.fingerprint))
     local rule    = orderId and importsTable[orderId]
     if not rule then return end
 
     local now = os.epoch("local") / 1000
     if msg.type == "STOCK_RESPONSE" then
-        local qty = tonumber(msg.batchSize or (msg.data and msg.data.batchSize)) or rule.batchSize
-        local cur = rule.baselineStock
-        if me then
-            local ok, stock = pcall(function() return me.getItem({ name = rule.item }) end)
-            if ok and stock then cur = stock.amount or cur end
-        end
-        rule.status            = "IN_TRANSIT"
-        rule.activeReqId       = nil
-        rule.lowestStock       = cur
-        rule.targetWhenOrdered = cur + qty
-        rule.updatedAt         = now
-        import_watcher.persist()
-        chat(string.format("§a[Supplier Shipped] %s confirmed (%d). In transit...", orderId, qty))
-
+    local qty = tonumber(msg.batchSize or (msg.data and msg.data.batchSize)) or rule.batchSize
+    local cur = (me and getExactStock(rule.item, rule.nbt, rule.fingerprint)) or rule.baselineStock
+    rule.status            = "IN_TRANSIT"
+    rule.activeReqId       = nil
+    rule.lowestStock       = cur
+    rule.targetWhenOrdered = cur + qty
+    rule.updatedAt         = now
+    import_watcher.persist()
+    chat(string.format("§a[Supplier Shipped] %s confirmed (%d). In transit...", orderId, qty))
     elseif msg.type == "STOCK_LOW_ACK" then
-        local avail = tonumber(msg.available or (msg.data and msg.data.available)) or 0
-        local req   = tonumber(msg.required or (msg.data and msg.data.required)) or rule.batchSize
-        rule.status      = "COOLDOWN"
-        rule.activeReqId = nil
-        rule.expiry      = now + 300
-        rule.updatedAt   = now
-        import_watcher.persist()
-        chat(string.format("§c[Supply Issue] Out of stock for %s (%d/%d). Paused 5m.", orderId, avail, req))
+    local avail = tonumber(msg.available or (msg.data and msg.data.available)) or 0
+    local req   = tonumber(msg.required or (msg.data and msg.data.required)) or rule.batchSize
+    rule.status      = "COOLDOWN"
+    rule.activeReqId = nil
+    rule.expiry      = now + 300
+    rule.updatedAt   = now
+    import_watcher.persist()
+    chat(string.format("§c[Supply Issue] Out of stock for %s (%d/%d). Paused 5m.", orderId, avail, req))
     end
-end
-
-function import_watcher.getList()
+    end
+    function import_watcher.getList()
     local list = {}
     for orderId, data in pairs(importsTable) do
-        table.insert(list, {
-            orderId       = tostring(orderId),
-            item          = tostring(data.item),
-            targetStock   = tonumber(data.targetStock) or 0,
-            batchSize     = tonumber(data.batchSize) or 0,
+    table.insert(list, {
+    orderId       = tostring(orderId),
+    item          = tostring(data.item),
+    nbt           = data.nbt,
+    fingerprint   = data.fingerprint,
+    targetStock   = tonumber(data.targetStock) or 0,
+    batchSize     = tonumber(data.batchSize) or 0,
     sourceProxyId = tonumber(data.sourceProxyId) or 0,
     status        = tostring(data.status or "IDLE")
-})
-end
-return list
+    })
+    end
+    return list
 end
 return import_watcher
