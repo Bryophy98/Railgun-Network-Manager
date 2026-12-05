@@ -1,18 +1,16 @@
 -- ============================================================================
--- MANAGER API (Lightweight Coordinator Wrapper)
+-- MANAGER API (Pure Import Watcher Coordinator)
 -- Save as: monitor/apis/manager.lua
 -- ============================================================================
 
 local import_watcher = require("apis.import_watcher")
-local export_shipper = require("apis.export_shipper")
 
 local manager = {}
 local me = nil
 
-function manager.init(dimension, meRef, chatRef, routesRef)
+function manager.init(dimension, meRef, chatRef)
     me = meRef
     import_watcher.init(dimension, meRef, chatRef)
-    export_shipper.init(dimension, meRef, chatRef, routesRef)
 
     if fs.exists("data/gateway.dat") then
         local f = fs.open("data/gateway.dat", "r")
@@ -20,7 +18,6 @@ function manager.init(dimension, meRef, chatRef, routesRef)
         f.close()
         if gwId then
             import_watcher.setProxyTarget(gwId)
-            export_shipper.setProxyTarget(gwId)
         end
     end
 end
@@ -30,7 +27,6 @@ function manager.setProxyTarget(id)
     f.write(tostring(id))
     f.close()
     import_watcher.setProxyTarget(id)
-    export_shipper.setProxyTarget(id)
 end
 
 function manager.checkImports()
@@ -39,10 +35,6 @@ end
 
 function manager.handleInboundResponse(msg)
     import_watcher.handleResponse(msg)
-end
-
-function manager.fulfillStockRequest(req)
-    export_shipper.fulfill(req)
 end
 
 function manager.handleConfigSync(data)

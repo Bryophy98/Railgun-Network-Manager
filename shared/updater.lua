@@ -24,6 +24,7 @@ local function detectRole()
     end
     if fs.exists("proxy.lua") then return "gateway" end
     if fs.exists("monitor.lua") then return "monitor" end
+    if fs.exists("exporter.lua") then return "exporter" end
     if fs.exists("crafting_controller.lua") then return "crafter" end
     if fs.exists("pocket.lua") then return "pocket" end
     if fs.exists("scanner_pc.lua") then return "scanner" end

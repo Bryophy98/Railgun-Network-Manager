@@ -8,6 +8,17 @@ return {
         ["apis/primeui.lua"] = "shared/apis/primeui.lua",
         ["apis/node_dashboard.lua"] = "shared/apis/node_dashboard.lua"
     },
+         exporter = {
+        ["startup.lua"]            = "shared/startup.lua",
+        ["updater.lua"]            = "shared/updater.lua",
+        ["exporter.lua"]           = "exporter/exporter.lua",
+        ["wizard.lua"]             = "monitor/wizard.lua",
+        ["apis/export_shipper.lua"] = "monitor/apis/export_shipper.lua",
+        ["apis/storage.lua"]       = "monitor/apis/storage.lua",
+        ["apis/ae2_guard.lua"]     = "shared/apis/ae2_guard.lua",
+        ["apis/primeui.lua"]       = "shared/apis/primeui.lua",
+        ["apis/node_dashboard.lua"] = "shared/apis/node_dashboard.lua"
+    },
         monitor = {
         ["startup.lua"]             = "shared/startup.lua",
         ["updater.lua"]             = "shared/updater.lua",
@@ -15,7 +26,6 @@ return {
         ["wizard.lua"]              = "monitor/wizard.lua",
         ["apis/manager.lua"]        = "monitor/apis/manager.lua",
         ["apis/import_watcher.lua"] = "monitor/apis/import_watcher.lua",
-        ["apis/export_shipper.lua"] = "monitor/apis/export_shipper.lua",
         ["apis/storage.lua"]        = "monitor/apis/storage.lua",
         ["apis/ae2_guard.lua"]      = "shared/apis/ae2_guard.lua",
         ["apis/primeui.lua"]        = "shared/apis/primeui.lua",

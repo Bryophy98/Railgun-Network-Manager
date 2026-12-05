@@ -1,5 +1,5 @@
 -- ============================================================================
--- MONITOR PC (Grayscale PrimeUI Dashboard + Gateway Auto-Discovery)
+-- MONITOR PC (Grayscale PrimeUI Dashboard + Pure Import Watcher)
 -- Save as: monitor/monitor.lua
 -- ============================================================================
 
@@ -7,14 +7,13 @@ local wizard  = require("wizard")
 local manager = require("apis.manager")
 local dash    = require("apis.node_dashboard")
 
-local config = wizard.load()
+local config = wizard.load(false)
 if not config then
-    wizard.run()
-    config = wizard.load()
+    wizard.run(false, "MONITOR")
+    config = wizard.load(false)
 end
 
 local MY_DIMENSION = config.dimension
-local dimRoutes    = config.routes
 
 local PROXY_LOCAL_PROTOCOL = "local_proxy_link"
 
@@ -52,7 +51,7 @@ else
 end
 dash.log("[Init] Sent registration ping to Proxy gateway.")
 
-manager.init(MY_DIMENSION, me, chatBox, dimRoutes)
+manager.init(MY_DIMENSION, me, chatBox)
 if gatewayProxyId then
     manager.setProxyTarget(gatewayProxyId)
 end
@@ -87,9 +86,7 @@ while true do
 
                     manager.setProxyTarget(senderId)
 
-                    if message.type == "STOCK_REQUEST" then
-                        manager.fulfillStockRequest(message)
-                    elseif message.type == "STOCK_RESPONSE" or message.type == "STOCK_LOW_ACK" then
+                    if message.type == "STOCK_RESPONSE" or message.type == "STOCK_LOW_ACK" then
                         manager.handleInboundResponse(message)
                     elseif message.type == "CONFIG_SYNC" then
                         manager.handleConfigSync(message.data)

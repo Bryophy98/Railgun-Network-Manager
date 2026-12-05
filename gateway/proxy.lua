@@ -1,5 +1,5 @@
 -- ============================================================================
--- PROXY PC (Grayscale PrimeUI Dashboard + Crafting CRUD & Handshake)
+-- PROXY PC (Grayscale PrimeUI Dashboard + Monitor/Exporter/Crafter Routing)
 -- Save as: gateway/proxy.lua
 -- ============================================================================
 
@@ -16,20 +16,21 @@ end
 local MY_DIMENSION       = config.dimension
 local monitorComputerId  = config.monitorId
 local craftingComputerId = config.craftingId or nil
+local exporterComputerId = config.exporterId or nil
 
 local PROXY_PROTOCOL = "dim_transport"
 local LOCAL_PROTOCOL = "local_proxy_link"
 
-local function updateHeader()
-    local sub = string.format("PC #%d | Mon: %s | Craft: %s",
+local function formatSub()
+    return string.format("PC #%d | Mon:%s Exp:%s Crf:%s",
         os.computerID(),
-        tostring(monitorComputerId or "None"),
-        tostring(craftingComputerId or "None")
+        tostring(monitorComputerId or "-"),
+        tostring(exporterComputerId or "-"),
+        tostring(craftingComputerId or "-")
     )
-    dash.init("PROXY GATEWAY: " .. MY_DIMENSION:upper(), sub)
 end
 
-updateHeader()
+dash.init("PROXY GATEWAY: " .. MY_DIMENSION:upper(), formatSub())
 _G.print = dash.log
 
 for _, name in ipairs(peripheral.getNames()) do
@@ -85,7 +86,9 @@ while true do
                     message.sourceProxyId = senderId
 
                     local targetClient = monitorComputerId
-                    if message.type == "GET_CRAFTABLES"
+                    if message.type == "STOCK_REQUEST" then
+                        targetClient = exporterComputerId or monitorComputerId
+                    elseif message.type == "GET_CRAFTABLES"
                         or message.type == "GET_CRAFT_RULES"
                         or (message.type == "CONFIG_SYNC" and message.data and string.find(tostring(message.data.action), "CRAFT")) then
                         targetClient = craftingComputerId or monitorComputerId
@@ -104,16 +107,24 @@ while true do
             if message.type == "REGISTER_MONITOR" then
                 if monitorComputerId ~= senderId then
                     monitorComputerId = senderId
-                    pnet.saveConfig(MY_DIMENSION, monitorComputerId, craftingComputerId)
-                    dash.setStatus(nil, string.format("PC #%d | Mon: %s | Craft: %s", os.computerID(), tostring(monitorComputerId), tostring(craftingComputerId or "None")))
+                    pnet.saveConfig(MY_DIMENSION, monitorComputerId, craftingComputerId, exporterComputerId)
+                    dash.setStatus(nil, formatSub())
+                end
+                rednet.send(senderId, { type = "GATEWAY_ACK", gatewayId = os.computerID(), dimension = MY_DIMENSION }, LOCAL_PROTOCOL)
+
+            elseif message.type == "REGISTER_EXPORTER" then
+                if exporterComputerId ~= senderId then
+                    exporterComputerId = senderId
+                    pnet.saveConfig(MY_DIMENSION, monitorComputerId, craftingComputerId, exporterComputerId)
+                    dash.setStatus(nil, formatSub())
                 end
                 rednet.send(senderId, { type = "GATEWAY_ACK", gatewayId = os.computerID(), dimension = MY_DIMENSION }, LOCAL_PROTOCOL)
 
             elseif message.type == "REGISTER_CRAFTING_PC" then
                 if craftingComputerId ~= senderId then
                     craftingComputerId = senderId
-                    pnet.saveConfig(MY_DIMENSION, monitorComputerId, craftingComputerId)
-                    dash.setStatus(nil, string.format("PC #%d | Mon: %s | Craft: %s", os.computerID(), tostring(monitorComputerId or "None"), tostring(craftingComputerId)))
+                    pnet.saveConfig(MY_DIMENSION, monitorComputerId, craftingComputerId, exporterComputerId)
+                    dash.setStatus(nil, formatSub())
                 end
                 rednet.send(senderId, { type = "GATEWAY_ACK", gatewayId = os.computerID(), dimension = MY_DIMENSION }, LOCAL_PROTOCOL)
 

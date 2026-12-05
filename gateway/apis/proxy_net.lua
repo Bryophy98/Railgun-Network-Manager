@@ -77,8 +77,13 @@ function proxy_net.saveQueues()
     end
 end
 
-function proxy_net.saveConfig(MY_DIMENSION, monitorComputerId, craftingComputerId)
-    local cfg = { dimension = MY_DIMENSION, monitorId = monitorComputerId, craftingId = craftingComputerId }
+function proxy_net.saveConfig(MY_DIMENSION, monitorComputerId, craftingComputerId, exporterComputerId)
+    local cfg = {
+        dimension  = MY_DIMENSION,
+        monitorId  = monitorComputerId,
+        craftingId = craftingComputerId,
+        exporterId = exporterComputerId
+    }
     local f = fs.open("data/config.dat", "w")
     f.write(textutils.serialize(cfg))
     f.close()
