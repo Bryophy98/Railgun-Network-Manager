@@ -1,5 +1,5 @@
 -- ============================================================================
--- EXPORTER PC (Dedicated Railgun Shipper + Gateway Auto-Discovery)
+-- EXPORTER PC (Dedicated Railgun Shipper + Persistent Queue Loop)
 -- Save as: exporter/exporter.lua
 -- ============================================================================
 
@@ -12,7 +12,6 @@ if not config then
     wizard.run(true, "EXPORTER")
     config = wizard.load(true)
 end
-
 
 local MY_DIMENSION = config.dimension
 local dimRoutes    = config.routes
@@ -58,38 +57,48 @@ if gatewayProxyId then
     export_shipper.setProxyTarget(gatewayProxyId)
 end
 
+local queueTimer = os.startTimer(0.5)
+
 while true do
-    local event, p1, p2, p3 = os.pullEvent("rednet_message")
-    local senderId, message, protocol = p1, p2, p3
+    local event, p1, p2, p3 = os.pullEvent()
 
-    if protocol == PROXY_LOCAL_PROTOCOL and type(message) == "table" then
-        local isFromGateway = (gatewayProxyId and senderId == gatewayProxyId)
-        local isAck = (message.type == "GATEWAY_ACK")
+    if event == "rednet_message" then
+        local senderId, message, protocol = p1, p2, p3
 
-        if isFromGateway or isAck or not gatewayProxyId then
-            if message.type == "GATEWAY_ACK" then
-                gatewayProxyId = message.gatewayId or senderId
-                local f = fs.open("data/exporter_gateway.dat", "w")
-                f.write(tostring(gatewayProxyId))
-                f.close()
-                export_shipper.setProxyTarget(gatewayProxyId)
-                dash.setStatus(nil, string.format("PC #%d | GW: #%d | ME: %s", os.computerID(), gatewayProxyId, me and "OK" or "Missing"))
-                dash.log(string.format("[Gateway] Bound to Proxy ID: #%d", gatewayProxyId))
-            else
-                if not gatewayProxyId or gatewayProxyId ~= senderId then
-                    gatewayProxyId = senderId
+        if protocol == PROXY_LOCAL_PROTOCOL and type(message) == "table" then
+            local isFromGateway = (gatewayProxyId and senderId == gatewayProxyId)
+            local isAck = (message.type == "GATEWAY_ACK")
+
+            if isFromGateway or isAck or not gatewayProxyId then
+                if message.type == "GATEWAY_ACK" then
+                    gatewayProxyId = message.gatewayId or senderId
                     local f = fs.open("data/exporter_gateway.dat", "w")
                     f.write(tostring(gatewayProxyId))
                     f.close()
+                    export_shipper.setProxyTarget(gatewayProxyId)
                     dash.setStatus(nil, string.format("PC #%d | GW: #%d | ME: %s", os.computerID(), gatewayProxyId, me and "OK" or "Missing"))
-                end
+                    dash.log(string.format("[Gateway] Bound to Proxy ID: #%d", gatewayProxyId))
+                else
+                    if not gatewayProxyId or gatewayProxyId ~= senderId then
+                        gatewayProxyId = senderId
+                        local f = fs.open("data/exporter_gateway.dat", "w")
+                        f.write(tostring(gatewayProxyId))
+                        f.close()
+                        dash.setStatus(nil, string.format("PC #%d | GW: #%d | ME: %s", os.computerID(), gatewayProxyId, me and "OK" or "Missing"))
+                    end
 
-                export_shipper.setProxyTarget(senderId)
+                    export_shipper.setProxyTarget(senderId)
 
-                if message.type == "STOCK_REQUEST" then
-                    export_shipper.fulfill(message)
+                    if message.type == "STOCK_REQUEST" then
+                        export_shipper.fulfill(message)
+                        export_shipper.processQueue()
+                    end
                 end
             end
         end
+
+    elseif event == "timer" and p1 == queueTimer then
+        export_shipper.processQueue()
+        queueTimer = os.startTimer(0.5)
     end
 end
