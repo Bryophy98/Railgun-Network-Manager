@@ -42,8 +42,20 @@ end
 rednet.host(PROXY_PROTOCOL, "proxy_" .. MY_DIMENSION)
 pnet.loadQueues()
 
+local MAX_PROCESSED_CACHE = 512
 local processedCache = {}
+local processedOrder = {}
 local pendingQueries = {}
+
+local function markProcessed(msgId)
+    if not msgId or processedCache[msgId] then return end
+    processedCache[msgId] = true
+    table.insert(processedOrder, msgId)
+    while #processedOrder > MAX_PROCESSED_CACHE do
+        local oldest = table.remove(processedOrder, 1)
+        processedCache[oldest] = nil
+    end
+end
 
 while true do
     local event, p1, p2, p3 = os.pullEvent()
@@ -81,8 +93,8 @@ while true do
                     pendingQueries[message.id] = senderId
                 end
 
-                if not processedCache[message.id] then
-                    processedCache[message.id] = true
+                local msgKey = message.id
+                if not msgKey or not processedCache[msgKey] then
                     message.sourceProxyId = senderId
 
                     local targetClient = monitorComputerId
@@ -95,6 +107,7 @@ while true do
                     end
 
                     if targetClient then
+                        if msgKey then markProcessed(msgKey) end
                         dash.log(string.format("[Gateway] -> %s to #%d", tostring(message.type), targetClient))
                         rednet.send(targetClient, message, LOCAL_PROTOCOL)
                     else
